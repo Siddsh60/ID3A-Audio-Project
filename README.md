@@ -24,6 +24,12 @@ Other effects (step 19): applies response1 (low-pass) and response2 (high-pass) 
 
 ## Files
 
+note: The files in `wav/` are not the raw phone recordings. Before running `processReverb.m`, we prepared them by hand in the MATLAB console and in audio software, and those steps were not saved as scripts:
+
+- Converted the phone recordings to 44.1 kHz WAV
+- Trimmed each recording to remove silence before and after the sound
+- Cut and roughly aligned the dry clips to match what was played in the room
+
 | File | Type | Purpose |
 |---|---|---|
 | `processReverb.m` | Script | Main analysis script: run this |
@@ -43,12 +49,9 @@ Other effects (step 19): applies response1 (low-pass) and response2 (high-pass) 
 
 
 Known limitations
-The files in `wav/` are not the raw phone recordings. Before running `processReverb.m`, we prepared them by hand in the MATLAB console and in audio software, and those steps were not saved as scripts:
-
-- Converted the phone recordings to 44.1 kHz WAV
-- Trimmed each recording to remove silence before and after the sound
-- Cut and roughly aligned the dry clips to match what was played in the room
 
 Test sounds are about 5 s (speech about 1.5 s), shorter than the 10 s recommended.
+
 The dry music clip only partly lines up with the music recordings, so the music comparison is approximate.
+
 Recorded on a phone with automatic gain.
