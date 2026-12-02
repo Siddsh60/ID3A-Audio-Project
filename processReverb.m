@@ -3,6 +3,8 @@
 %
 %  Impulses: hand clap and balloon pop (3 trials each).
 %  Test sounds: piano scale, speech, Bach prelude (3 room recordings each).
+%  Comparison uses the average of all 3 room recordings, all 3 clap impulses
+%  and all 3 balloon impulses. response1/response2 are applied to every test sound.
 %
 %  Reads 44.1 kHz WAVs from wav/. Needs audioHelper.m and visualHelper.m
 %  in the same folder.
@@ -43,11 +45,10 @@ W = @(f) fullfile(wavDir, f);
 nIR = numel(irFiles);
 IR  = cell(1,nIR);
 for k = 1:nIR
-    [x, fs] = loadMono(W(irFiles{k}));
-    if fs ~= fs0, error('%s is at %d Hz, not 44100 Hz.', irFiles{k}, fs); end
+    x = loadMono(W(irFiles{k}), fs0);   % errors if not 44.1 kHz
     [~, pk] = max(abs(x));
-    i0 = max(1, pk - round(preRoll*fs));
-    i1 = min(numel(x), i0 + round(irTail*fs));
+    i0 = max(1, pk - round(preRoll*fs0));
+    i1 = min(numel(x), i0 + round(irTail*fs0));
     IR{k} = rmsNorm(x(i0:i1), targetRMS);
 end
 
@@ -56,10 +57,17 @@ end
 % Saves the modelled sounds and one recorded sound per test to output/.
 modelled = cell(numel(test), nIR);
 recorded = cell(numel(test), 1);
+recAll   = cell(numel(test), 1);
+dryAll   = cell(numel(test), 1);
 
 for t = 1:numel(test)
-    dry = rmsNorm(loadMono(W(test(t).dry)), targetRMS);
-    recorded{t} = rmsNorm(loadMono(W(test(t).wet{1})), targetRMS);
+    dry = rmsNorm(loadMono(W(test(t).dry), fs0), targetRMS);
+    dryAll{t} = dry;
+    recAll{t} = cell(1, numel(test(t).wet));      % all room takes, 44.1 kHz checked
+    for r = 1:numel(test(t).wet)
+        recAll{t}{r} = rmsNorm(loadMono(W(test(t).wet{r}), fs0), targetRMS);
+    end
+    recorded{t} = recAll{t}{1};                    % take 1 is saved and played
 
     for k = 1:nIR
         modelled{t,k} = rmsNorm(audioHelper(dry, IR{k}), targetRMS);
@@ -78,15 +86,17 @@ for t = 1:numel(test)
 end
 
 %% ======================= 3. COMPARE MODEL TO ROOM =======================
-% Overlay the magnitude spectrum of the modelled sound (clap and balloon)
-% with the sound recorded in the room.
-figure('Name','Modelled vs recorded spectra');
+% Average magnitude spectrum of: the 3 room recordings, the 3 clap models and
+% the 3 balloon models, plus the dry sound for reference (dashed).
+figure('Name','Modelled vs recorded spectra (averages)');
 for t = 1:numel(test)
     subplot(numel(test),1,t);
-    plotSpectrumDB(recorded{t}, fs0); hold on;
-    plotSpectrumDB(modelled{t,1}, fs0);
-    plotSpectrumDB(modelled{t,4}, fs0); hold off;
-    legend('Recorded in room', irLabels{1}, irLabels{4}, 'Location','southwest');
+    avgSpectrumDB(recAll{t}, fs0, '-'); hold on;
+    avgSpectrumDB(modelled(t,1:3), fs0, '-');
+    avgSpectrumDB(modelled(t,4:6), fs0, '-');
+    avgSpectrumDB(dryAll(t), fs0, '--'); hold off;
+    legend('Recorded in room (3 takes)', 'Clap model (3 impulses)', ...
+           'Balloon model (3 impulses)', 'Dry sound', 'Location','southwest');
     title(test(t).label);
 end
 
@@ -108,14 +118,13 @@ title('Impulse response magnitude spectra');
 
 %% ======================= 5. OTHER EFFECTS: response1 and response2 (step 19) =======================
 % Put response1 and response2 (.mat or .wav) in this folder. Each is applied
-% to the piano scale and plotted with visualHelper.
-dryScale = rmsNorm(loadMono(W(test(1).dry)), targetRMS);
+% to every test sound and plotted with visualHelper; the results are saved to output/.
 for f = {'response1','response2'}
     name = f{1}; h = [];
     if exist([name '.mat'],'file')
         S = load([name '.mat']); fn = fieldnames(S); h = S.(fn{1});
     elseif exist([name '.wav'],'file')
-        h = loadMono([name '.wav']);
+        h = loadMono([name '.wav'], fs0);
     end
     if isempty(h)
         fprintf('%s not found in this folder -- skipped.\n', name);
@@ -131,16 +140,26 @@ for f = {'response1','response2'}
     if lowDB > highDB, kind = 'low-pass'; else, kind = 'high-pass'; end
     fprintf('%s looks like a %s filter.\n', name, kind);
 
-    y = audioHelper(dryScale, h);
     figure('Name',['Effect: ' name]);
-    subplot(2,1,1); visualHelper(h', fs0);        title([name ' (the effect itself)']);
-    subplot(2,1,2); visualHelper(y(:)', fs0);     title([name ' applied to the piano scale']);
+    subplot(2,2,1); visualHelper(h', fs0); title([name ' (the effect itself)']);
+    for t = 1:numel(test)
+        y = audioHelper(dryAll{t}, h);
+        yOut = rmsNorm(y(:), targetRMS);
+        yOut = yOut / max(1, max(abs(yOut)) / 0.99);   % keep peaks under 1 so the WAV is not clipped
+        audiowrite(fullfile(outDir, sprintf('%s_%s.wav', test(t).label, name)), ...
+                   yOut, fs0);
+        subplot(2,2,t+1); visualHelper(y(:)', fs0);
+        title([name ' applied to ' test(t).label]);
+    end
 end
 
 %% ======================= LOCAL FUNCTIONS =======================
 
-function [x, fs] = loadMono(fname)
+function x = loadMono(fname, fs0)
     [x, fs] = audioread(fname);
+    if fs ~= fs0
+        error('%s is at %d Hz, not %d Hz.', fname, fs, fs0);
+    end
     if size(x,2) > 1, x = mean(x,2); end
     x = x(:);
 end
@@ -155,6 +174,21 @@ function plotSpectrumDB(x, fs)
     X = abs(fft(x, N)); X = X(1:N/2);
     f = (0:N/2-1)'*fs/N;
     semilogx(f, 20*log10(movmean(X,257) + eps));
+    xlim([20 20000]); grid on;
+    xlabel('Frequency (Hz)'); ylabel('Magnitude (dB)');
+end
+
+function avgSpectrumDB(sigs, fs, style)
+    % Average the magnitude spectra of several signals, smooth, plot in dB.
+    N = 2^nextpow2(max(cellfun(@numel, sigs)));
+    A = zeros(N/2, 1);
+    for i = 1:numel(sigs)
+        X = abs(fft(sigs{i}, N));
+        A = A + X(1:N/2);
+    end
+    A = A / numel(sigs);
+    f = (0:N/2-1)'*fs/N;
+    semilogx(f, 20*log10(movmean(A,257) + eps), style);
     xlim([20 20000]); grid on;
     xlabel('Frequency (Hz)'); ylabel('Magnitude (dB)');
 end
